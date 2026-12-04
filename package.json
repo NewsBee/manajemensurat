@@ -1,0 +1,58 @@
+{
+  "name": "manajemensurat",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "next typegen && tsc --noEmit",
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:check": "node --conditions=react-server --import tsx scripts/check-db.ts",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:status": "prisma migrate status",
+    "db:seed": "prisma db seed",
+    "db:seed:demo": "node --conditions=react-server --import tsx scripts/seed-demo.ts",
+    "test:db": "node --conditions=react-server --import tsx --test tests/seed.test.ts tests/application-form.test.ts tests/workflow.test.ts tests/administration.test.ts tests/new-user.test.ts",
+    "test:e2e": "node tests/e2e.mjs",
+    "test:e2e:users": "node tests/e2e-users.mjs",
+    "test:e2e:duplicates": "node tests/e2e-duplicates.mjs",
+    "db:studio": "prisma studio"
+  },
+  "dependencies": {
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "dotenv": "18.0.10",
+    "mariadb": "3.5.5",
+    "next": "16.5.0",
+    "next-auth": "5.0.0-beta.32",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "24.19.4",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.0",
+    "playwright": "^1.65.2",
+    "prisma": "7.10.1",
+    "tailwindcss": "4.3.3",
+    "tsx": "4.23.15",
+    "typescript": "^5"
+  }
+}

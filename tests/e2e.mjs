@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import mariadb from "mariadb";
+import { chromium } from "playwright";
+
+const base = process.env.E2E_BASE_URL ?? "http://localhost:34567";
+const url = new URL(process.env.DATABASE_URL ?? "");
+if (!url.pathname.includes("codex_test") || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("E2E hanya untuk database pengujian lokal terpisah.");
+const db = await mariadb.createConnection({ host: url.hostname, port: Number(url.port || 3306), user: decodeURIComponent(url.username), password: decodeURIComponent(url.password), database: url.pathname.slice(1) });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.E2E_BROWSER_PATH ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" });
+const testDir = path.resolve(".local-db/e2e-files");
+await mkdir(testDir, { recursive: true });
+const pdf = path.join(testDir, "contoh-uji.pdf"), bad = path.join(testDir, "bukan-pdf.txt");
+await writeFile(pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n");
+await writeFile(bad, "File uji yang bukan PDF.");
+const pages = [];
+const log = (name, details = "") => console.log(`OK ${name}${details ? ` — ${details}` : ""}`);
+async function login(email) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  pages.push(page);
+  await page.goto(`${base}/login`);
+  await page.locator('[name="email"]').fill(email);
+  await page.locator('[name="password"]').fill(process.env.E2E_PASSWORD ?? "123qwerty");
+  await page.getByRole("button", { name: "Masuk" }).click();
+  await page.waitForURL(`${base}/dashboard`);
+  return page;
+}
+const expectText = async (page, value) => { await page.getByText(value, { exact: false }).first().waitFor({ timeout: 15000 }); };
+const formWith = (page, button) => page.locator("form").filter({ has: page.getByRole("button", { name: button, exact: true }) }).first();
+const clickAndMessage = async (page, button, message) => { await page.getByRole("button", { name: button, exact: true }).click(); await expectText(page, message); };
+async function createApplication(page, { type, subject, route, data }) {
+  await page.goto(`${base}/dashboard/pengajuan/baru`);
+  await page.locator('[name="letterTypeId"]').selectOption({ label: type });
+  await page.locator('[name="subject"]').fill(subject);
+  await page.locator('[name="purpose"]').fill("Keperluan pengujian aplikasi lokal");
+  await page.locator('[name="destination"]').fill("Instansi Contoh Pengujian");
+  await page.locator('[name="route"]').selectOption(route);
+  for (const [key, value] of Object.entries(data)) await page.locator(`[name="${key}"]`).fill(value);
+  await page.getByRole("button", { name: "Simpan draf" }).click();
+  await page.waitForURL(/\/dashboard\/pengajuan\/[0-9a-f-]{36}\?message=/);
+  return new URL(page.url()).pathname.split("/").at(-1);
+}
+async function upload(page, heading, file) {
+  const form = page.locator("form").filter({ hasText: heading }).filter({ has: page.getByRole("button", { name: "Unggah berkas" }) }).first();
+  await form.locator('input[type="file"]').setInputFiles(file);
+  await form.getByRole("button", { name: "Unggah berkas" }).click();
+  await expectText(page, file === bad ? "Hanya PDF" : "Berkas tersimpan");
+}
+async function draft(page, id, body) {
+  await page.goto(`${base}/dashboard/pengajuan/${id}/surat`);
+  await page.locator('[name="recipient"]').fill("Instansi Contoh Pengujian");
+  await page.locator('[name="subject"]').fill("Surat contoh untuk uji alur");
+  await page.locator('[name="body"]').fill(body);
+  await page.locator('[name="closing"]').fill("Penutup contoh pengujian.");
+  await clickAndMessage(page, "Simpan versi draf", "Versi draf baru tersimpan");
+  await page.getByRole("button", { name: /Kirim draf versi .* ke Ketua Jurusan/ }).click();
+  await expectText(page, "Draf masuk antrean Ketua Jurusan");
+}
+async function signed(page, id, number, retry = false) {
+  await page.goto(`${base}/dashboard/pengajuan/${id}`);
+  const form = formWith(page, "Catat surat dan agenda keluar");
+  await form.locator('[name="officialNumber"]').fill(number);
+  await form.locator('[name="letterDate"]').fill("2026-12-03");
+  await form.locator('[name="file"]').setInputFiles(pdf);
+  await form.locator('[name="confirmed"]').check();
+  await form.getByRole("button", { name: "Catat surat dan agenda keluar" }).click();
+  await expectText(page, "Surat bertanda tangan tercatat dalam agenda keluar");
+  if (retry) {
+    await page.goBack();
+    const stale = formWith(page, "Catat surat dan agenda keluar");
+    assert.equal(await stale.count(), 1, "Form lama harus dapat diuji ulang melalui riwayat browser.");
+    await stale.locator('[name="officialNumber"]').fill(number);
+    await stale.locator('[name="letterDate"]').fill("2026-12-03");
+    await stale.locator('[name="file"]').setInputFiles(pdf);
+    await stale.locator('[name="confirmed"]').check();
+    await stale.getByRole("button", { name: "Catat surat dan agenda keluar" }).click();
+    await expectText(page, "Draf yang disetujui tidak tersedia");
+  }
+}
+async function queryOne(sql, params = []) { const rows = await db.query(sql, params); return rows[0]; }
+try {
+  const baselineIncoming = Number((await queryOne("SELECT COUNT(*) AS n FROM agenda_entries WHERE direction='MASUK' AND agendaDate BETWEEN '2026-12-01' AND '2026-12-31'")).n);
+  const baselineOutgoing = Number((await queryOne("SELECT COUNT(*) AS n FROM agenda_entries WHERE direction='KELUAR' AND agendaDate BETWEEN '2026-12-01' AND '2026-12-31'")).n);
+  const baselineApplications = Number((await queryOne("SELECT COUNT(*) AS n FROM applications WHERE submittedAt >= '2026-12-01' AND submittedAt < '2027-01-01'")).n);
+  const student = await login("mahasiswa.dev@example.test");
+  const admin = await login("admin.dev@example.test");
+  const chair = await login("ketua.dev@example.test");
+  const lecturer = await login("dosen.dev@example.test");
+  log("Login empat akun");
+
+  const studentId = await createApplication(student, { type: "Surat Survei", subject: "Survei kelompok uji akhir", route: "JURUSAN", data: { surveyLocation: "Lokasi Contoh", surveyPurpose: "Observasi arsitektur contoh", surveyDate: "2026-12-10", participants: "Peserta Satu\nPeserta Dua" } });
+  await student.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await upload(student, "Surat pengajuan asli", pdf);
+  const beforeBad = await queryOne("SELECT COUNT(*) AS n FROM documents WHERE applicationId=?", [studentId]);
+  await upload(student, "Lampiran pendukung", bad);
+  const afterBad = await queryOne("SELECT COUNT(*) AS n FROM documents WHERE applicationId=?", [studentId]);
+  assert.equal(Number(afterBad.n), Number(beforeBad.n));
+  await upload(student, "Lampiran pendukung", pdf);
+  await clickAndMessage(student, "Kirim pengajuan", "Pengajuan berhasil dikirim");
+  await student.goBack();
+  assert.equal(await student.getByRole("button", { name: "Kirim pengajuan" }).count(), 1);
+  await clickAndMessage(student, "Kirim pengajuan", "Pengajuan sudah dikirim");
+  const initialEvents = await queryOne("SELECT COUNT(*) AS n FROM status_history WHERE applicationId=? AND fromStatus IS NULL", [studentId]);
+  assert.equal(Number(initialEvents.n), 1);
+  const studentRow = await queryOne("SELECT trackingNumber,status FROM applications WHERE id=?", [studentId]);
+  assert.equal(studentRow.status, "DIAJUKAN");
+  await admin.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await admin.locator('[name="note"]').fill("Lampiran pendukung belum lengkap. Mohon unggah berkas revisi.");
+  await clickAndMessage(admin, "Minta perbaikan", "Keputusan tersimpan");
+  await student.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await expectText(student, "Lampiran pendukung belum lengkap");
+  await upload(student, "Lampiran pendukung", pdf);
+  await clickAndMessage(student, "Kirim ulang perbaikan", "Pengajuan berhasil dikirim");
+  const resubmitted = await queryOne("SELECT trackingNumber,status FROM applications WHERE id=?", [studentId]);
+  assert.equal(resubmitted.trackingNumber, studentRow.trackingNumber);
+  assert.equal(resubmitted.status, "DIAJUKAN");
+  log("1 perbaikan lampiran dan kirim ulang", studentRow.trackingNumber);
+
+  await admin.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await admin.locator('[name="route"]').selectOption("JURUSAN");
+  await clickAndMessage(admin, "Terima", "Keputusan tersimpan");
+  await draft(admin, studentId, "Isi draf versi satu untuk survei kelompok.");
+  await chair.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await chair.locator('[name="note"]').fill("Perjelas tujuan surat pada paragraf pertama.");
+  await clickAndMessage(chair, "Minta revisi admin", "Revisi redaksi dikirim ke Admin Jurusan");
+  await student.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  assert.equal(await student.getByText("Perjelas tujuan surat pada paragraf pertama.").count(), 0);
+  await admin.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await expectText(admin, "Redaksi surat disesuaikan jurusan");
+  await draft(admin, studentId, "Isi draf versi dua dengan tujuan yang lebih jelas.");
+  await admin.getByText("Riwayat versi draf (2)").click();
+  await expectText(admin, "Isi draf versi satu untuk survei kelompok.");
+  const versions = await db.query("SELECT version,status FROM letter_drafts WHERE applicationId=? ORDER BY version", [studentId]);
+  assert.deepEqual(versions.map(row => Number(row.version)), [1, 2]);
+  assert.equal(versions[0].status, "PERLU_REVISI");
+  await chair.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await clickAndMessage(chair, "Setujui draf", "Draf disetujui");
+  log("4 revisi Ketua Jurusan", "versi 1 dan 2 tersimpan");
+  await signed(admin, studentId, "NOMOR-CONTOH-JURUSAN-01", true);
+  let studentAgenda = await db.query("SELECT ae.direction,ae.letterNumber,d.issuer,d.kind FROM agenda_entries ae JOIN documents d ON d.id=ae.documentId WHERE d.applicationId=?", [studentId]);
+  assert.equal(studentAgenda.filter(row => row.direction === "KELUAR").length, 1);
+  log("7 klik Kirim dan unggah final ulang", "satu riwayat awal dan satu agenda keluar");
+  await admin.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await formWith(admin, "Sediakan hasil").locator('[name="method"]').selectOption("DIGITAL");
+  await clickAndMessage(admin, "Sediakan hasil", "Hasil tersedia");
+  await student.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  await expectText(student, "Unduh surat akhir jurusan");
+  await clickAndMessage(student, "Konfirmasi sudah menerima", "Pengajuan selesai");
+  assert.equal((await queryOne("SELECT status FROM applications WHERE id=?", [studentId])).status, "SELESAI");
+  log("2 jalur jurusan selesai");
+
+  const facultyId = await createApplication(lecturer, { type: "Surat Keterangan", subject: "Keterangan dosen uji akhir", route: "FAKULTAS", data: { describedPerson: "Dosen Contoh Pengembangan", statement: "Keterangan kegiatan contoh", usagePurpose: "Keperluan uji alur fakultas" } });
+  await lecturer.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  await upload(lecturer, "Surat pengajuan asli", pdf);
+  await clickAndMessage(lecturer, "Kirim pengajuan", "Pengajuan berhasil dikirim");
+  await admin.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  await admin.locator('[name="route"]').selectOption("FAKULTAS");
+  await clickAndMessage(admin, "Terima", "Keputusan tersimpan");
+  await draft(admin, facultyId, "Pengantar contoh untuk fakultas.");
+  await chair.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  await clickAndMessage(chair, "Setujui draf", "Draf disetujui");
+  await signed(admin, facultyId, "NOMOR-CONTOH-PENGANTAR-01");
+  await admin.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  const dispatch = formWith(admin, "Catat pengiriman ke fakultas");
+  await dispatch.locator('[name="sentAt"]').fill("2026-12-03");
+  await dispatch.locator('[name="recipientUnit"]').fill("Fakultas Contoh Pengujian");
+  await dispatch.locator('[name="channel"]').fill("Kurir contoh");
+  await dispatch.getByRole("button", { name: "Catat pengiriman ke fakultas" }).click();
+  await expectText(admin, "Pengiriman ke fakultas tercatat");
+  assert.equal((await queryOne("SELECT status FROM applications WHERE id=?", [facultyId])).status, "DIKIRIM_KE_FAKULTAS");
+  await admin.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  const receipt = formWith(admin, "Catat konfirmasi penerimaan");
+  await receipt.locator('[name="receivedAt"]').fill("2026-12-04");
+  await receipt.locator('[name="evidence"]').fill("Konfirmasi telepon contoh");
+  await receipt.getByRole("button", { name: "Catat konfirmasi penerimaan" }).click();
+  await expectText(admin, "Konfirmasi penerimaan fakultas tercatat");
+  await admin.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  const final = formWith(admin, "Catat hasil dan agenda masuk");
+  await final.locator('[name="issuer"]').fill("Fakultas Contoh Pengujian");
+  await final.locator('[name="officialNumber"]').fill("NOMOR-CONTOH-FAKULTAS-01");
+  await final.locator('[name="letterDate"]').fill("2026-12-05");
+  await final.locator('[name="receivedAt"]').fill("2026-12-06");
+  await final.locator('[name="file"]').setInputFiles(pdf);
+  await final.locator('[name="stamped"]').check();
+  await final.getByRole("button", { name: "Catat hasil dan agenda masuk" }).click();
+  await expectText(admin, "Surat akhir fakultas dan agenda masuk tercatat");
+  const facultyAgenda = await db.query("SELECT ae.direction,ae.letterNumber,d.issuer,d.kind,dv.id AS versionId FROM agenda_entries ae JOIN documents d ON d.id=ae.documentId JOIN document_versions dv ON dv.documentId=d.id AND dv.version=ae.documentVersion WHERE d.applicationId=? ORDER BY ae.agendaNumber", [facultyId]);
+  assert.equal(facultyAgenda.length, 2);
+  assert.deepEqual(facultyAgenda.map(row => row.direction), ["KELUAR", "MASUK"]);
+  assert.deepEqual(facultyAgenda.map(row => row.letterNumber), ["NOMOR-CONTOH-PENGANTAR-01", "NOMOR-CONTOH-FAKULTAS-01"]);
+  assert.deepEqual(facultyAgenda.map(row => row.issuer), ["Jurusan Arsitektur UNTAN", "Fakultas Contoh Pengujian"]);
+  await admin.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  await formWith(admin, "Sediakan hasil").locator('[name="method"]').selectOption("DIGITAL");
+  await clickAndMessage(admin, "Sediakan hasil", "Hasil tersedia");
+  await lecturer.goto(`${base}/dashboard/pengajuan/${facultyId}`);
+  await expectText(lecturer, "Unduh surat akhir fakultas");
+  assert.equal(await lecturer.getByText("NOMOR-CONTOH-PENGANTAR-01").count(), 0);
+  await clickAndMessage(lecturer, "Konfirmasi sudah menerima", "Pengajuan selesai");
+  log("3 jalur fakultas selesai", "pengantar KELUAR dan hasil MASUK terpisah");
+
+  await admin.goto(`${base}/dashboard/agenda/baru?arah=MASUK`);
+  const external = formWith(admin, "Simpan dalam agenda");
+  await external.locator('[name="letterNumber"]').fill("NOMOR-CONTOH-EKSTERNAL-01");
+  await external.locator('[name="agendaDate"]').fill("2026-12-03");
+  await external.locator('[name="letterDate"]').fill("2026-12-02");
+  await external.locator('[name="sender"]').fill("Instansi Contoh Pengujian");
+  await external.locator('[name="recipient"]').fill("Jurusan Arsitektur UNTAN");
+  await external.locator('[name="subject"]').fill("Undangan eksternal uji akhir");
+  await external.locator('[name="file"]').setInputFiles(pdf);
+  await external.getByRole("button", { name: "Simpan dalam agenda" }).click();
+  await admin.waitForURL(/\/dashboard\/agenda\/[0-9a-f-]{36}$/);
+  const externalRow = await queryOne("SELECT d.applicationId,d.kind FROM documents d JOIN agenda_entries ae ON ae.documentId=d.id WHERE ae.letterNumber='NOMOR-CONTOH-EKSTERNAL-01'");
+  assert.equal(externalRow.applicationId, null);
+  assert.equal(externalRow.kind, "SURAT_MASUK_EKSTERNAL");
+  log("5 surat masuk eksternal tanpa pengajuan");
+
+  const studentFile = await queryOne("SELECT dv.id FROM document_versions dv JOIN documents d ON d.id=dv.documentId WHERE d.applicationId=? AND d.kind='SURAT_PENGAJUAN_ASLI' LIMIT 1", [studentId]);
+  await lecturer.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  assert.equal(await lecturer.locator("h1").allTextContents().then(items => items.includes("Detail Pengajuan")), false);
+  const denied = await lecturer.request.get(`${base}/api/dokumen/${studentFile.id}/unduh`);
+  assert.equal(denied.status(), 404);
+  await student.goto(`${base}/dashboard/agenda`);
+  await student.waitForURL(/akses-ditolak/);
+  log("6 akses pemohon lain dan fungsi admin ditolak");
+
+  await admin.goto(`${base}/dashboard/arsip?q=${encodeURIComponent((await queryOne("SELECT trackingNumber FROM applications WHERE id=?", [facultyId])).trackingNumber)}`);
+  await expectText(admin, "NOMOR-CONTOH-PENGANTAR-01");
+  await admin.goto(`${base}/dashboard/arsip?q=NOMOR-CONTOH-FAKULTAS-01`);
+  await expectText(admin, "NOMOR-CONTOH-FAKULTAS-01");
+  await admin.goto(`${base}/dashboard/laporan?from=2026-12-01&to=2026-12-31`);
+  await expectText(admin, "Surat masuk");
+  const reportCounts = (await admin.locator(".report-print .grid strong").allTextContents()).map(Number);
+  assert.deepEqual(reportCounts, [baselineIncoming + 2, baselineOutgoing + 2, baselineApplications + 2]);
+  const expectedIncoming = await queryOne("SELECT COUNT(*) AS n FROM agenda_entries WHERE direction='MASUK' AND agendaDate BETWEEN '2026-12-01' AND '2026-12-31'");
+  const expectedOutgoing = await queryOne("SELECT COUNT(*) AS n FROM agenda_entries WHERE direction='KELUAR' AND agendaDate BETWEEN '2026-12-01' AND '2026-12-31'");
+  assert.equal(Number(expectedIncoming.n), baselineIncoming + 2);
+  assert.equal(Number(expectedOutgoing.n), baselineOutgoing + 2);
+  assert.equal(Number((await queryOne("SELECT COUNT(*) AS n FROM applications WHERE submittedAt >= '2026-12-01' AND submittedAt < '2027-01-01'")).n), baselineApplications + 2);
+  const csv = await admin.request.get(`${base}/api/laporan/csv?from=2026-12-01&to=2026-12-31`);
+  assert.equal(csv.status(), 200);
+  assert.ok((await csv.text()).includes(`"Surat","Masuk","${baselineIncoming + 2}"`));
+  log("8 arsip, agenda, laporan, CSV cocok", "+2 masuk, +2 keluar, +2 pengajuan");
+
+  await student.setViewportSize({ width: 390, height: 844 });
+  await student.goto(`${base}/dashboard/pengajuan/${studentId}`);
+  const width = await student.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+  assert.ok(width.scroll <= width.client + 1, `Halaman pemohon meluber: ${JSON.stringify(width)}`);
+  await student.screenshot({ path: ".local-db/mobile-detail.png", fullPage: true });
+  log("Tampilan ponsel", `${width.client}px tanpa gulir horizontal`);
+  console.log("E2E_DONE", JSON.stringify({ studentId, facultyId }));
+} catch (error) {
+  console.error("E2E_FAIL", error);
+  for (const page of pages) if (!page.isClosed()) await page.screenshot({ path: `.local-db/e2e-failure-${pages.indexOf(page)}.png`, fullPage: true }).catch(() => {});
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  await db.end();
+}

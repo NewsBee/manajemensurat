@@ -1,0 +1,10 @@
+import Link from "next/link";
+import { requireUser } from "@/lib/access";
+import { recordManualAgenda } from "../actions";
+import { randomUUID } from "node:crypto";
+export default async function NewAgenda({ searchParams }: { searchParams: Promise<{ arah?: string; error?: string }> }) {
+  await requireUser(["ADMIN_JURUSAN"]);
+  const query = await searchParams;
+  const direction = query.arah === "KELUAR" ? "KELUAR" : "MASUK";
+  return <><Link href="/dashboard/agenda" className="text-teal-800 underline">Kembali ke agenda</Link><h1 className="mt-4 text-3xl font-semibold">Catat surat {direction === "MASUK" ? "masuk eksternal" : "keluar manual"}</h1><p className="mt-3">Surat di luar alur pengajuan dicatat sebagai dokumen mandiri. Nomor agenda dibuat otomatis; nomor surat diisi sesuai dokumen asli.</p>{query.error && <p role="alert" className="mt-4 rounded bg-red-50 p-3">{query.error}</p>}<form action={recordManualAgenda} className="mt-6 grid max-w-2xl gap-4"><input type="hidden" name="direction" value={direction} /><input type="hidden" name="requestKey" value={randomUUID()} /><label className="grid gap-1">Nomor surat jika ada<input name="letterNumber" maxLength={191} className="rounded border p-2" /></label><label className="grid gap-1">Tanggal agenda<input required type="date" name="agendaDate" className="rounded border p-2" /></label><label className="grid gap-1">Tanggal surat jika ada<input type="date" name="letterDate" className="rounded border p-2" /></label><label className="grid gap-1">Pengirim/penerbit<input required name="sender" maxLength={191} className="rounded border p-2" /></label><label className="grid gap-1">Penerima/tujuan<input required name="recipient" maxLength={191} className="rounded border p-2" /></label><label className="grid gap-1">Perihal<input required name="subject" maxLength={250} className="rounded border p-2" /></label><label className="grid gap-1">File surat (PDF/JPG/PNG, maksimal 5 MB)<input required type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" /></label><button className="rounded bg-teal-800 px-4 py-2 text-white">Simpan dalam agenda</button></form></>;
+}

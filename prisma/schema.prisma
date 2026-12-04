@@ -1,0 +1,349 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum UserRole {
+  PEMOHON
+  ADMIN_JURUSAN
+  KETUA_JURUSAN
+}
+
+enum ApplicantType {
+  MAHASISWA
+  DOSEN
+}
+
+enum ProcessingRoute {
+  JURUSAN
+  FAKULTAS
+}
+
+enum ApplicationStatus {
+  DRAF
+  DIAJUKAN
+  VERIFIKASI_ADMIN
+  PERLU_PERBAIKAN_PEMOHON
+  PENYUSUNAN_DRAF
+  PEMERIKSAAN_KETUA
+  PERLU_REVISI_DRAF
+  MENUNGGU_TANDA_TANGAN
+  SURAT_JURUSAN_SIAP
+  PENGANTAR_FAKULTAS_SIAP
+  DIKIRIM_KE_FAKULTAS
+  DITERIMA_FAKULTAS
+  DIPROSES_FAKULTAS
+  HASIL_FAKULTAS_DITERIMA
+  PERLU_KELENGKAPAN_FAKULTAS_PEMOHON
+  PERLU_KELENGKAPAN_FAKULTAS_ADMIN
+  HASIL_TERSEDIA
+  SELESAI
+  DITOLAK
+  DIBATALKAN
+}
+
+enum DocumentKind {
+  SURAT_PENGAJUAN_ASLI
+  LAMPIRAN_PENDUKUNG
+  DRAF
+  SURAT_JURUSAN_DITANDATANGANI
+  PENGANTAR_FAKULTAS_DITANDATANGANI
+  HASIL_AKHIR_FAKULTAS
+  BUKTI_PENGIRIMAN_FAKULTAS
+  SURAT_MASUK_EKSTERNAL
+  SURAT_KELUAR_MANUAL
+}
+
+enum AgendaDirection {
+  MASUK
+  KELUAR
+}
+
+enum NoteVisibility {
+  INTERNAL
+  PEMOHON
+}
+
+model User {
+  id            String         @id @default(uuid()) @db.Char(36)
+  email         String         @unique
+  name          String
+  role          UserRole
+  applicantType ApplicantType?
+  nim           String?        @unique
+  nip           String?        @unique
+  studyProgram  String?
+  academicUnit  String?
+  passwordHash  String?
+  isActive      Boolean        @default(true)
+  createdAt     DateTime       @default(now()) @db.DateTime(3)
+  updatedAt     DateTime       @updatedAt @db.DateTime(3)
+
+  applications      Application[]     @relation("Applicant")
+  uploadedVersions  DocumentVersion[]
+  agendaEntries     AgendaEntry[]
+  statusChanges     StatusHistory[]
+  facultyDispatches FacultyDispatch[] @relation("DispatchRecorder")
+  facultyReceipts   FacultyDispatch[] @relation("ReceiptRecorder")
+  resultDeliveries  ResultDelivery[]
+  authoredDrafts    LetterDraft[]     @relation("DraftAuthor")
+  reviewedDrafts    LetterDraft[]     @relation("DraftReviewer")
+  notifications     Notification[]
+  confirmedResults  ResultDelivery[]  @relation("ResultConfirmer")
+
+  @@map("users")
+}
+
+model LetterType {
+  id           String   @id @default(uuid()) @db.Char(36)
+  code         String   @unique
+  name         String
+  description  String
+  requirements Json     @default("[]")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @db.DateTime(3)
+
+  applications Application[]
+
+  @@map("letter_types")
+}
+
+model Application {
+  id             String            @id @default(uuid()) @db.Char(36)
+  trackingNumber String            @unique @default(uuid()) @db.Char(36)
+  applicantId    String            @db.Char(36)
+  letterTypeId   String            @db.Char(36)
+  subject        String            @db.VarChar(250)
+  destination    String            @db.VarChar(250)
+  specificData   Json              @default("{}")
+  route          ProcessingRoute
+  status         ApplicationStatus @default(DRAF)
+  submittedAt    DateTime?         @db.DateTime(3)
+  updatedAt      DateTime          @updatedAt @db.DateTime(3)
+
+  applicant     User            @relation("Applicant", fields: [applicantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  letterType    LetterType      @relation(fields: [letterTypeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  documents     Document[]
+  statusHistory StatusHistory[]
+  letterDrafts  LetterDraft[]
+  notifications Notification[]
+
+  @@index([applicantId, submittedAt])
+  @@index([status, submittedAt])
+  @@index([letterTypeId])
+  @@map("applications")
+}
+
+// Satu identitas dokumen per surat/lampiran. Dokumen mandiri tidak perlu pengajuan.
+// Dokumen bertanda tangan/hasil fakultas harus dibuat terpisah dari dokumen draf.
+model Document {
+  id             String       @id @default(uuid()) @db.Char(36)
+  applicationId  String?      @db.Char(36)
+  kind           DocumentKind
+  title          String       @db.VarChar(250)
+  issuer         String?
+  officialNumber String?
+  letterDate     DateTime?    @db.Date
+  createdAt      DateTime     @default(now()) @db.DateTime(3)
+
+  application       Application?      @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  versions          DocumentVersion[]
+  agendaEntries     AgendaEntry[]
+  facultyDispatches FacultyDispatch[]
+  resultDeliveries  ResultDelivery[]
+  dispatchEvidenceFor FacultyDispatch? @relation("DispatchEvidence")
+
+  @@index([applicationId, kind])
+  @@index([issuer, officialNumber])
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id               String   @id @default(uuid()) @db.Char(36)
+  documentId       String   @db.Char(36)
+  version          Int
+  originalFileName String
+  mimeType         String
+  sizeBytes        BigInt
+  sha256           String   @db.VarChar(64)
+  storageBucket    String
+  storageKey       String
+  uploadedById     String   @db.Char(36)
+  uploadedAt       DateTime @default(now()) @db.DateTime(3)
+  note             String?
+
+  document          Document          @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  uploadedBy        User              @relation(fields: [uploadedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  agendaEntries     AgendaEntry[]
+  facultyDispatches FacultyDispatch[]
+  resultDeliveries  ResultDelivery[]
+
+  @@unique([documentId, version])
+  @@unique([storageBucket, storageKey])
+  @@index([uploadedById])
+  @@map("document_versions")
+}
+
+// Pengajuan diakses melalui document.application, tanpa applicationId duplikat.
+model AgendaEntry {
+  id              String          @id @default(uuid()) @db.Char(36)
+  agendaNumber    Int             @unique @default(autoincrement())
+  requestKey      String?         @unique @db.Char(36)
+  direction       AgendaDirection
+  documentId      String          @db.Char(36)
+  documentVersion Int
+  letterNumber    String?
+  agendaDate      DateTime        @db.Date
+  letterDate      DateTime?       @db.Date
+  sender          String
+  recipient       String
+  subject         String          @db.VarChar(250)
+  recordedById    String          @db.Char(36)
+  recordedAt      DateTime        @default(now()) @db.DateTime(3)
+
+  document   Document        @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version    DocumentVersion @relation(fields: [documentId, documentVersion], references: [documentId, version], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User            @relation(fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Satu surat hanya sekali dicatat dalam masing-masing arah, lintas versi file.
+  @@unique([direction, documentId])
+  @@index([direction, agendaDate])
+  @@index([documentId, documentVersion])
+  @@index([recordedById])
+  @@map("agenda_entries")
+}
+
+model StatusHistory {
+  id            String             @id @default(uuid()) @db.Char(36)
+  applicationId String             @db.Char(36)
+  fromStatus    ApplicationStatus?
+  toStatus      ApplicationStatus
+  changedAt     DateTime           @default(now()) @db.DateTime(3)
+  actorId       String             @db.Char(36)
+  note          String?            @db.Text
+  visibility    NoteVisibility     @default(INTERNAL)
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor       User        @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([applicationId, changedAt])
+  @@index([actorId])
+  @@map("status_history")
+}
+
+// Pengiriman ulang dapat dicatat sebagai kejadian baru, tanpa menimpa pengiriman lama.
+model FacultyDispatch {
+  id                  String    @id @default(uuid()) @db.Char(36)
+  documentId          String    @db.Char(36)
+  documentVersion     Int
+  sentAt              DateTime  @db.DateTime(3)
+  recipientUnit       String    @db.VarChar(250)
+  channel             String
+  externalReference   String?
+  recordedById        String    @db.Char(36)
+  recordedAt          DateTime  @default(now()) @db.DateTime(3)
+  note                String?
+  evidenceDocumentId  String?   @unique @db.Char(36)
+  receiptConfirmedAt  DateTime? @db.DateTime(3)
+  receivedBy          String?
+  receiptEvidence     String?   @db.VarChar(500)
+  receiptRecordedById String?   @db.Char(36)
+  receiptRecordedAt   DateTime? @db.DateTime(3)
+
+  document          Document        @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version           DocumentVersion @relation(fields: [documentId, documentVersion], references: [documentId, version], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy        User            @relation("DispatchRecorder", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  receiptRecordedBy User?           @relation("ReceiptRecorder", fields: [receiptRecordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  evidenceDocument Document?    @relation("DispatchEvidence", fields: [evidenceDocumentId], references: [id], onDelete: Restrict)
+
+  @@index([documentId, documentVersion])
+  @@index([recordedById])
+  @@index([receiptRecordedById])
+  @@map("faculty_dispatches")
+}
+
+model ResultDelivery {
+  id                String   @id @default(uuid()) @db.Char(36)
+  documentId        String   @db.Char(36)
+  documentVersion   Int
+  deliveredAt       DateTime @db.DateTime(3)
+  recipientName     String
+  channel           String
+  evidenceReference String?
+  recordedById      String   @db.Char(36)
+  recordedAt        DateTime @default(now()) @db.DateTime(3)
+  note              String?
+  receivedAt        DateTime? @db.DateTime(3)
+  receivedBy        String?   @db.VarChar(191)
+  confirmedById     String?   @db.Char(36)
+
+  document   Document        @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  version    DocumentVersion @relation(fields: [documentId, documentVersion], references: [documentId, version], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User            @relation(fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  confirmedBy User?          @relation("ResultConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+
+  @@index([documentId, documentVersion])
+  @@index([recordedById])
+  @@map("result_deliveries")
+}
+
+model Notification {
+  id            String   @id @default(uuid()) @db.Char(36)
+  userId        String   @db.Char(36)
+  applicationId String   @db.Char(36)
+  message       String   @db.VarChar(250)
+  createdAt     DateTime @default(now()) @db.DateTime(3)
+  readAt        DateTime? @db.DateTime(3)
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+enum DraftReviewStatus {
+  DISUSUN
+  DIPERIKSA
+  PERLU_REVISI
+  DISETUJUI
+}
+
+model LetterheadConfig {
+  id          Int      @id
+  heading     String   @default("CONTOH - BUKAN KOP RESMI") @db.VarChar(250)
+  addressLine String?  @db.VarChar(250)
+  updatedById String?  @db.Char(36)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  @@map("letterhead_config")
+}
+
+model LetterDraft {
+  id            String            @id @default(uuid()) @db.Char(36)
+  applicationId String            @db.Char(36)
+  version       Int
+  recipient     String            @db.VarChar(250)
+  subject       String            @db.VarChar(250)
+  body          String            @db.Text
+  closing       String            @db.Text
+  status        DraftReviewStatus @default(DISUSUN)
+  createdById   String            @db.Char(36)
+  createdAt     DateTime          @default(now()) @db.DateTime(3)
+  reviewedById  String?           @db.Char(36)
+  reviewedAt    DateTime?         @db.DateTime(3)
+  reviewNote    String?           @db.Text
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  createdBy   User        @relation("DraftAuthor", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewedBy  User?       @relation("DraftReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@unique([applicationId, version])
+  @@index([applicationId, status])
+  @@map("letter_drafts")
+}
