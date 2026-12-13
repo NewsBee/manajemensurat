@@ -20,16 +20,19 @@
     "db:status": "prisma migrate status",
     "db:seed": "prisma db seed",
     "db:seed:demo": "node --conditions=react-server --import tsx scripts/seed-demo.ts",
-    "test:db": "node --conditions=react-server --import tsx --test tests/seed.test.ts tests/application-form.test.ts tests/workflow.test.ts tests/administration.test.ts tests/new-user.test.ts",
+    "test:db": "node --conditions=react-server --import tsx --test tests/seed.test.ts tests/application-form.test.ts tests/workflow.test.ts tests/administration.test.ts tests/new-user.test.ts tests/push.test.ts",
     "test:e2e": "node tests/e2e.mjs",
     "test:e2e:users": "node tests/e2e-users.mjs",
     "test:e2e:duplicates": "node tests/e2e-duplicates.mjs",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "push:worker": "node --conditions=react-server --import tsx scripts/push-worker.ts"
   },
   "dependencies": {
     "@prisma/adapter-mariadb": "7.10.1",
     "@prisma/client": "7.10.1",
     "dotenv": "18.0.10",
+    "firebase": "^13.5.0",
+    "firebase-admin": "^14.6.0",
     "mariadb": "3.5.5",
     "next": "16.5.0",
     "next-auth": "5.0.0-beta.32",

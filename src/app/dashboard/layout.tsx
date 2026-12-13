@@ -4,6 +4,7 @@ import { logout } from "@/app/actions";
 import { requireUser } from "@/lib/access";
 import { getPrisma } from "@/lib/prisma";
 import { DashboardNav } from "./nav";
+import { PushSetup } from "./push-setup";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
@@ -56,6 +57,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </div>
 
           <DashboardNav items={menu} />
+          <PushSetup />
 
           <div className="mt-auto hidden px-6 pb-7 pt-8 lg:block">
             <div className="rounded-xl border border-white/15 bg-white/5 p-4">

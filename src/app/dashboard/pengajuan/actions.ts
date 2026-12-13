@@ -6,6 +6,7 @@ import { parseApplication, validateStored } from "@/lib/application-form";
 import { removePrivate, storePrivate, validateFile } from "@/lib/private-files";
 import type { ValidFile } from "@/lib/private-files";
 import { transitionApplication } from "@/lib/workflow";
+import { enqueueStatusPush, schedulePushDispatch } from "@/lib/push-events";
 
 const go = (id: string, message: string): never => redirect(`/dashboard/pengajuan/${id}?message=${encodeURIComponent(message)}`);
 export async function saveApplication(form: FormData) {
@@ -66,7 +67,11 @@ export async function submitApplication(form: FormData) {
       if (current) await transitionApplication(tx, { id, actorId: user.id, role: user.role, step: "KIRIM_ULANG", from: "PERLU_PERBAIKAN_PEMOHON", note: "Perbaikan pengajuan dikirim ulang." });
     } else {
       const changed = await tx.application.updateMany({ where: { id, applicantId: user.id, status: "DRAF" }, data: { status: "DIAJUKAN", submittedAt: new Date() } });
-      if (changed.count) await tx.statusHistory.create({ data: { applicationId: id, actorId: user.id, toStatus: "DIAJUKAN", visibility: "PEMOHON", note: "Pengajuan dikirim; menunggu verifikasi admin." } });
+      if (changed.count) {
+        const history = await tx.statusHistory.create({ data: { applicationId: id, actorId: user.id, toStatus: "DIAJUKAN", visibility: "PEMOHON", note: "Pengajuan dikirim; menunggu verifikasi admin." } });
+        await enqueueStatusPush(tx, { historyId: history.id, applicationId: id, status: "DIAJUKAN" });
+        schedulePushDispatch();
+      }
     }
   });
   go(id, "Pengajuan berhasil dikirim.");

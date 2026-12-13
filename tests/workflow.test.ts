@@ -9,12 +9,14 @@ function makeTx(initial: ApplicationStatus) {
   let status = initial;
   const history: Array<{ fromStatus: ApplicationStatus; toStatus: ApplicationStatus; visibility: string; note: string | null }> = [];
   const tx = {
+    statusHistory: { create: async ({ data }: { data: (typeof history)[number] }) => { history.push(data); return { ...data, id: `history-${history.length}` }; } },
+    user: { findMany: async () => [] },
     application: { updateMany: async ({ where, data }: { where: { status: ApplicationStatus }; data: { status: ApplicationStatus } }) => {
       if (where.status !== status) return { count: 0 };
       status = data.status;
       return { count: 1 };
-    } },
-    statusHistory: { create: async ({ data }: { data: (typeof history)[number] }) => { history.push(data); return data; } },
+    }, findUniqueOrThrow: async () => ({ applicantId: "pemohon" }) },
+    pushEvent: { createMany: async () => ({ count: 1 }) },
   } as unknown as Prisma.TransactionClient;
   return { tx, history, get status() { return status; } };
 }

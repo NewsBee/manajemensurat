@@ -105,6 +105,14 @@ Menu **Arsip** mencari seluruh dokumen tersimpan menurut nomor surat, nomor peng
 
 Dashboard admin menampilkan empat jumlah **pengajuan** dengan tautan ke daftar berhalaman. Menu **Laporan** merekap surat masuk dan keluar dari agenda serta pengajuan per jenis dari tanggal pengajuan. Pilih bulan atau rentang tanggal, lalu cetak atau ekspor CSV. Satu pengajuan fakultas dapat dihitung sebagai satu pengajuan, satu pengantar keluar, dan satu hasil masuk.
 
+## Notifikasi push FCM
+
+Notifikasi dalam aplikasi tetap disimpan di MySQL. FCM menambahkan pemberitahuan browser ketika ada pengajuan baru, draf menunggu Ketua Jurusan, revisi, pembaruan jalur fakultas, atau hasil tersedia. Pengguna harus menekan **Aktifkan notifikasi browser** di sidebar dan menyetujui izin browser pada setiap perangkat. Klik notifikasi membuka detail pengajuan; sesi login dan hak akses tetap diperiksa oleh server.
+
+Untuk mengaktifkannya, siapkan project Firebase dan Web App, lalu salin konfigurasi Web App ke enam variabel `NEXT_PUBLIC_FIREBASE_*` pada `.env`. Dari **Cloud Messaging**, buat Web Push certificate/VAPID key dan isi `NEXT_PUBLIC_FIREBASE_VAPID_KEY`. Isi `FIREBASE_PROJECT_ID` sesuai project tersebut. Buat service account Firebase Admin, simpan file JSON **di luar repository**, lalu isi `GOOGLE_APPLICATION_CREDENTIALS` dengan path absolutnya. Isi `APP_BASE_URL` dengan URL HTTPS aplikasi (tanpa slash akhir). Setelah mengubah variabel `NEXT_PUBLIC_*`, build ulang dan mulai ulang server. Jangan menaruh private key atau isi JSON service account dalam repository.
+
+Perubahan status membuat antrean push dalam MySQL dan mencoba mengirim sesudah respons. Jalankan `npm run push:worker` sebagai proses terpisah untuk mencoba ulang antrean tiap menit jika Firebase sempat gagal. Worker memerlukan `.env` yang sama dengan aplikasi. Pada laptop lokal tanpa konfigurasi Firebase, fitur push tidak tampil dan aplikasi persuratan tetap berjalan. Untuk uji push sesungguhnya diperlukan kredensial Firebase, izin notifikasi browser, dan HTTPS yang dapat diakses perangkat. Push mungkin terlambat atau tidak tampil jika browser/perangkat memblokir notifikasi; status resmi tetap ada di aplikasi dan MySQL.
+
 ## Prisma dan pemeriksaan
 
 Prisma 7 memakai URL pada `prisma.config.ts` serta adapter `@prisma/adapter-mariadb` untuk server MySQL. Rujukan: [dokumentasi resmi Prisma MySQL](https://www.prisma.io/docs/orm/v7/core-concepts/supported-databases/mysql). Gunakan `src/lib/prisma.ts` hanya di sisi server. Nomor pelacakan dibuat dengan UUID unik dan nomor agenda dengan AUTO_INCREMENT; keduanya tidak menggunakan pola baca nomor terakhir.

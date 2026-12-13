@@ -33,6 +33,7 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
+firebase-service-account*.json
 
 # Prisma Client dibuat ulang melalui npm install / npm ci
 /src/generated/prisma/

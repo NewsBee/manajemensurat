@@ -1,6 +1,7 @@
 ﻿import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { ApplicationStatus, UserRole } from "@/generated/prisma/enums";
+import { enqueueStatusPush, schedulePushDispatch } from "@/lib/push-events";
 
 type Step = "MINTA_PERBAIKAN" | "TOLAK" | "TERIMA" | "KIRIM_ULANG" | "AJUKAN_DRAF" | "MINTA_REVISI_DRAF" | "SETUJUI_DRAF" | "UBAH_DRAF_DISETUJUI" | "CATAT_TANDA_TANGAN" | "KIRIM_FAKULTAS" | "KONFIRMASI_FAKULTAS" | "MINTA_KELENGKAPAN_PEMOHON" | "MINTA_KELENGKAPAN_ADMIN" | "KIRIM_KELENGKAPAN" | "TINDAKLANJUT_KELENGKAPAN" | "CATAT_HASIL_FAKULTAS" | "SERAHKAN_HASIL" | "KONFIRMASI_DIGITAL" | "CATAT_AMBIL_FISIK";
 const rules: Record<Step, { role: UserRole; from: ApplicationStatus[]; to: ApplicationStatus | null; visible: boolean; reason: boolean }> = {
@@ -47,9 +48,11 @@ export async function transitionApplication(tx: Prisma.TransactionClient, args: 
     ...(args.role === "PEMOHON" ? { applicantId: args.actorId } : {}),
   }, data: { status: to, ...(args.step === "TERIMA" && args.route ? { route: args.route } : {}) } });
   if (count.count !== 1) throw new Error("Status telah berubah. Muat ulang halaman.");
-  await tx.statusHistory.create({ data: {
+  const history = await tx.statusHistory.create({ data: {
     applicationId: args.id, actorId: args.actorId, fromStatus: args.from, toStatus: to,
     visibility: rule.visible ? "PEMOHON" : "INTERNAL", note: args.note?.trim() || null,
   } });
+  await enqueueStatusPush(tx, { historyId: history.id, applicationId: args.id, status: to });
+  schedulePushDispatch();
   return to;
 }
