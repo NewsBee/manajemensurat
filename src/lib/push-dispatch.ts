@@ -5,7 +5,13 @@ import { getPrisma } from "@/lib/prisma";
 
 const origin = process.env.APP_BASE_URL;
 function firebaseReady() {
-  return Boolean(process.env.FIREBASE_PROJECT_ID && process.env.GOOGLE_APPLICATION_CREDENTIALS && origin && /^https:\/\//.test(origin));
+  if (!process.env.FIREBASE_PROJECT_ID || !process.env.GOOGLE_APPLICATION_CREDENTIALS || !origin) return false;
+  try {
+    const url = new URL(origin);
+    return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  } catch {
+    return false;
+  }
 }
 
 export async function dispatchPendingPush() {
@@ -22,11 +28,14 @@ export async function dispatchPendingPush() {
     try {
       const devices = await db.pushDevice.findMany({ where: { userId: event.userId, isActive: true }, select: { id: true, fid: true } });
       if (devices.length) {
+        const link = new URL(`/dashboard/pengajuan/${event.applicationId}`, origin).href;
         const response = await getMessaging().sendEachForMulticast({
           fids: devices.map(device => device.fid),
           notification: { title: event.title, body: event.body },
-          data: { url: new URL(`/dashboard/pengajuan/${event.applicationId}`, origin).href },
-          webpush: { fcmOptions: { link: new URL(`/dashboard/pengajuan/${event.applicationId}`, origin).href } },
+          data: { url: link },
+          // FCM hanya menerima tautan HTTPS dalam fcmOptions.link.
+          // Pada localhost, service worker membuka data.url saat notifikasi diklik.
+          ...(link.startsWith("https://") ? { webpush: { fcmOptions: { link } } } : {}),
         });
         for (let i = 0; i < response.responses.length; i++) {
           const code = response.responses[i].error?.code;
