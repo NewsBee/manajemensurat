@@ -17,6 +17,14 @@ export async function login(form: FormData) {
     throw error;
   }
 }
+export async function loginWithGoogle() {
+  try {
+    await signIn("google", { redirectTo: "/dashboard" });
+  } catch (error) {
+    if (error instanceof AuthError) redirect("/login?error=google");
+    throw error;
+  }
+}
 export async function logout() {
   const user = await currentUser();
   const fid = (await cookies()).get("push_fid")?.value;

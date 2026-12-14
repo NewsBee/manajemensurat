@@ -1,7 +1,7 @@
 import { currentUser } from "@/lib/access";
 import Image from "next/image";
 import { redirect } from "next/navigation";
-import { LoginForm } from "./form";
+import { GoogleLoginForm, LoginForm } from "./form";
 
 type LoginQuery = { error?: string; expired?: string; loggedout?: string };
 
@@ -50,11 +50,12 @@ export default async function Login({ searchParams }: { searchParams: Promise<Lo
           <h2 className="text-3xl font-semibold tracking-tight text-[#152e30] sm:text-4xl">Selamat datang</h2>
           <p className="mt-3 text-sm leading-6 text-slate-600">Masuk dengan akun yang diberikan oleh Admin Jurusan untuk melanjutkan.</p>
 
-          {query.error && <p role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Email atau kata sandi tidak sesuai.</p>}
+          {query.error && <p role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{query.error === "google" || query.error === "AccessDenied" ? "Login Google ditolak. Pastikan email Google sudah terdaftar dan akun aktif." : query.error === "Configuration" ? "Login Google belum dikonfigurasi. Hubungi admin aplikasi." : "Email atau kata sandi tidak sesuai."}</p>}
           {query.expired && <p role="alert" className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Sesi berakhir atau akun tidak aktif. Silakan masuk kembali.</p>}
           {query.loggedout && <p role="status" className="mt-6 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">Anda telah keluar.</p>}
 
           <LoginForm />
+          {process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET && <><div className="my-5 flex items-center gap-3 text-xs text-slate-500"><span className="h-px flex-1 bg-slate-200" />atau<span className="h-px flex-1 bg-slate-200" /></div><GoogleLoginForm /><p className="mt-3 text-center text-xs leading-5 text-slate-500">Gunakan email Google yang sudah didaftarkan Admin Jurusan.</p></>}
 
           <p className="mt-9 border-t border-slate-200 pt-6 text-center text-xs leading-5 text-slate-500">Layanan untuk mahasiswa, dosen, Admin Jurusan, dan Ketua Jurusan.</p>
         </div>
