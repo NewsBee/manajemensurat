@@ -9,5 +9,5 @@ async function run() {
   } catch (error) { console.error("Worker push gagal:", error instanceof Error ? error.message : "kesalahan tidak dikenal"); }
 }
 
-await run();
+void run();
 setInterval(() => { void run(); }, 60_000);
