@@ -2,6 +2,8 @@
 
 Aplikasi Next.js App Router, TypeScript, Tailwind CSS, MySQL 8.4, dan Prisma ORM 7.10.1. Aturan bisnis terdapat di [docs/proses-bisnis.md](docs/proses-bisnis.md); model data di [docs/skema-database.md](docs/skema-database.md).
 
+Untuk instalasi langkah demi langkah di laptop Windows, termasuk Google OAuth dan Firebase Cloud Messaging, baca [panduan instalasi untuk pemula](docs/panduan-instalasi-pemula.md).
+
 ## Instalasi dari clone baru
 
 Prasyarat: Node.js 24.11+ (versi 24 LTS), npm, Git, dan Docker Desktop dengan Compose. Contoh ini menjalankan MySQL 8.4 lokal melalui Docker. Jika MySQL 8.4 sudah tersedia, lewati perintah Docker dan arahkan `DATABASE_URL` ke database tersebut.
